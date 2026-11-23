@@ -2,6 +2,7 @@ import { html, useState, useEffect, useRef, Icon, Badge, PageHeader, Card, Field
 import { get, create, update, remove, isAdmin, audit, list, session } from "../store.js";
 import { ORIGINI_NC, CLASSIFICAZIONI, TRATTAMENTI, ND, CRITICITA, critOf } from "../config.js";
 import { NomeInput, registraNomi, indiceNomi, canonico } from "../nomi.js";
+import { ControlliCollegati } from "../gruppi.js";
 import { SignaturePad, Allegati, flushPending } from "../widgets.js";
 import { GuestPanel } from "../guest.js";
 import { pdfNC } from "../pdf.js";
@@ -205,6 +206,7 @@ export function NCForm({ id }) {
         ${step < 6 ? html`<button class="btn primary" onClick=${() => setStep(step + 1)}>Avanti <${Icon} n="next" /></button>`
           : admin && html`<button class="btn primary" disabled=${busy} onClick=${salva}><${Icon} n="save" /> Salva NC</button>`}</div></${Card}>`}
 
+    ${id && html`<${ControlliCollegati} ncId=${id} />`}
     ${id && html`<${Card} title="Storico aggiornamenti" right=${html`<span class="muted small">${(n.storico || []).length} voci</span>`}>
       ${(n.storico || []).length === 0 ? html`<p class="muted small">Nessun aggiornamento registrato.</p>` : html`<div class="timeline">
         ${[...n.storico].reverse().map((s) => html`<div class="tl"><span class="tl-d">${fmtDate(s.data)}</span><div><p>${s.note || html`<i class="muted">(senza note)</i>`}</p>

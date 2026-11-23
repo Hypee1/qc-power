@@ -6,8 +6,9 @@ import { APP, PROVE_RIENTRO } from "../config.js";
 export function useCollections(cols) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
-  const load = (force) => Promise.all(cols.map((c) => list(c, { force })))
-    .then((r) => setData(Object.fromEntries(cols.map((c, i) => [c, r[i]])))).catch((e) => { console.error(e); setErr(e); setData(Object.fromEntries(cols.map((c) => [c, []]))); });
+  // ogni raccolta si carica per conto suo: se una non è leggibile (es. regole non ancora pubblicate) le altre si vedono lo stesso
+  const load = (force) => Promise.all(cols.map((c) => list(c, { force }).catch((e) => { console.error(c, e); setErr(e); return []; })))
+    .then((r) => setData(Object.fromEntries(cols.map((c, i) => [c, r[i]]))));
   useEffect(() => {
     load();
     return onDataChange((c) => { if (!c || cols.includes(c)) load(); });

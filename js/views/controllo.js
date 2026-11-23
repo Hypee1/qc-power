@@ -6,12 +6,13 @@ import { GuestPanel } from "../guest.js";
 import { pdfControllo } from "../pdf.js";
 import { NomeInput, registraNomi, indiceNomi, canonico } from "../nomi.js";
 import { go } from "../ui.js";
+import { GruppoBox, NCCollegate } from "../gruppi.js";
 
 const vuota = () => ({ descrizione: "", valore_teorico: "", tolleranza: "", valore_misurato: "", unita: "mm", esito: "" });
 const nuovo = () => ({
   percorso: "carpenteria", tipo: "", sottotipo: "", test_aderenza_vernice: "", compilatore: lastCompilatore(),
   fornitore: "", data: isoDay(), ddt: "", codice_commessa: "", codice_progetto: "", descrizione_materiale: "",
-  controlli_dimensionali: [vuota()], conformita_generale: "", note: "", firma: null, stato: "bozza",
+  controlli_dimensionali: [vuota()], conformita_generale: "", note: "", firma: null, stato: "bozza", gruppo_id: "", nc_collegate: [],
 });
 function lastCompilatore() { try { return localStorage.getItem("qc-compilatore") || "Biagio Salvia"; } catch (e) { return "Biagio Salvia"; } }
 
@@ -102,7 +103,7 @@ export function ControlloForm({ id }) {
   };
   const duplica = () => {
     const { id: _, firma, created_at, created_by, updated_at, updated_by, legacy_id, uid, dati_legacy, allegati_legacy, ...rest } = c;
-    sessionStorage.setItem("qc-dup", JSON.stringify({ ...rest, data: isoDay(), stato: "bozza", conformita_generale: "", firma: null,
+    sessionStorage.setItem("qc-dup", JSON.stringify({ ...rest, data: isoDay(), stato: "bozza", conformita_generale: "", firma: null, nc_collegate: [],
       controlli_dimensionali: quote.map((q) => ({ ...q, valore_misurato: "", esito: "" })) }));
     go("/controllo");
   };
@@ -144,6 +145,13 @@ export function ControlloForm({ id }) {
         <${Field} label="DDT"><input class="inp" value=${c.ddt} disabled=${ro} onInput=${(e) => set("ddt", e.target.value)} /></${Field}>
         <${Field} label="Codice commessa"><input class="inp" placeholder="es. 25/00139" value=${c.codice_commessa} disabled=${ro} onInput=${(e) => set("codice_commessa", e.target.value)} /></${Field}>
         <${Field} label="Codice progetto"><input class="inp" placeholder="es. TA10338" value=${c.codice_progetto} disabled=${ro} onInput=${(e) => set("codice_progetto", e.target.value)} /></${Field}>
+      </div>
+    </${Card}>
+
+    <${Card} title=${c.percorso === "carpenteria" ? "Progetto e NC collegate" : "NC collegate"}>
+      <div class="form-grid">
+        ${c.percorso === "carpenteria" && html`<${GruppoBox} c=${c} id=${id} set=${set} ro=${ro} />`}
+        <${NCCollegate} value=${c.nc_collegate || []} fornitore=${c.fornitore} ro=${ro} onChange=${(v) => set("nc_collegate", v)} />
       </div>
     </${Card}>
 

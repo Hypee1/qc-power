@@ -47,6 +47,7 @@ service cloud.firestore {
     match /audit_clienti/{id}      { allow read: if member(); allow write: if isAdmin(); }
     match /eventi/{id}             { allow read: if member(); allow write: if isAdmin(); }
     match /soggetti/{id}           { allow read: if member(); allow write: if isAdmin(); }
+    match /gruppi_controlli/{id}   { allow read: if member(); allow write: if isAdmin(); }
 
     // ---------- Near miss (quasi incidenti) ----------
     match /near_miss/{id}          { allow read: if member(); allow write: if isAdmin(); }

@@ -13,6 +13,14 @@ Copia del gestionale qualità (controlli di accettazione, NC, scadenziario, DDT,
 
 ---
 
+## Novità: gruppi di controlli e NC collegate
+
+**⚠ Ripubblica `firestore.rules`** (nuova collezione `gruppi_controlli`).
+
+- **Gruppi per progetto (carpenteria)**: nel Registro Controlli spunta i controlli dello stesso progetto (cassa, coperchio, conservatore…) → **Raggruppa** → nuovo gruppo o gruppo esistente. Nella scheda del controllo c'è il campo "Gruppo / progetto di riferimento" (con suggerimento se lo stesso codice progetto è già in un gruppo) e l'elenco degli altri controlli del gruppo. Sciogliere un gruppo non cancella i controlli.
+- **Raggruppa nei filtri**: "Elenco semplice", "Raggruppa per progetto (gruppi)", "Raggruppa per DDT + fornitore" (stesso DDT e stesso fornitore, anche se scritti in modo diverso: `DDT 154` = `ddt154`, `Tecnosteel` = `TECNOSTEEL`). Ogni gruppo mostra tipi, fornitore, date, conformi / non conformi, NC collegate. Da un DDT puoi creare il gruppo progetto con un clic.
+- **NC collegate**: in ogni controllo, "Collega NC" mostra le NC aperte (prima quelle dello stesso fornitore, volendo anche le chiuse). Nel registro compare il tag "NC 12/26", nella scheda NC il riquadro "Controlli di accettazione collegati".
+
 ## 🔒 Sicurezza (novembre 2026)
 
 **Cosa protegge il sito da solo**
