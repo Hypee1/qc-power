@@ -1,6 +1,8 @@
-import { html, useState, useEffect, useRef, Icon, Badge, PageHeader, Card, Field, Spinner, toast, confirmDialog, isoDay, fmtDate, fmtDT, go } from "../ui.js";
-import { get, create, update, remove, isAdmin, audit, list, session } from "../store.js";
-import { GARANZIA, ACCESSORI_RIENTRO, PROVE_RIENTRO, LAVORI_RIENTRO } from "../config.js";
+import { html, useState, useEffect, useRef, Icon, Badge, PageHeader, Card, Field, Spinner, Modal, toast, confirmDialog, isoDay, fmtDate, fmtDT, go, ago } from "../ui.js";
+import { getFresh, create, update, remove, isAdmin, isCollab, audit, list, session, patch, sendProposta, watchProposte } from "../store.js";
+import { diffP1, diffP2, mancaCollaudo, statoCollaudo } from "./common.js";
+import { DiffTable } from "./collaudo.js";
+import { GARANZIA, ACCESSORI_RIENTRO, PROVE_RIENTRO, LAVORI_RIENTRO, LABEL_P2 } from "../config.js";
 import { SignaturePad, Allegati, flushPending } from "../widgets.js";
 import { GuestPanel } from "../guest.js";
 import { pdfRientro } from "../pdf.js";
@@ -24,28 +26,38 @@ const vuoto = () => ({
 const GRUPPI = ["Dyn11", "Dyn5", "Dyn1", "Yyn0", "Yzn11", "Yzn5", "Dd0", "Yy0"];
 
 export function RientroForm({ id }) {
-  const admin = isAdmin(), ro = !admin;
+  const admin = isAdmin(), collab = isCollab(), ro = !admin && !collab;
   const hashQ = (location.hash.split("?")[1] || "");
   const draftKey = "rientro-draft-" + (id || "new");
   const [r, setR] = useState(id ? null : { ...vuoto(), azienda: /az=service/.test(hashQ) ? "service" : /az=power/.test(hashQ) ? "power" : "" });
-  const [parte, setParte] = useState(/p2/.test(hashQ) ? 2 : 1);
+  const [parte, setParte] = useState(/p2/.test(hashQ) || isCollab() ? 2 : 1);
   const [busy, setBusy] = useState(false);
   const [all, setAll] = useState([]);
   const [pending, setPending] = useState([]);
   const [agg, setAgg] = useState({ data: isoDay(), note: "", stato: "" });
   const touched = useRef(false);
+  const orig = useRef(null);           // versione salvata nel database (per il confronto prima/dopo)
+  const [proposte, setProposte] = useState([]);
+  const [propOpen, setPropOpen] = useState(false);
+  const [motivo, setMotivo] = useState("");
 
   useEffect(() => {
-    list("rientri").then(setAll).catch(() => {});
+    if (!collab) list("rientri").then(setAll).catch(() => {});
     if (id) {
-      get("rientri", id).then((x) => {
-        if (!x) { toast.err("Rientro non trovato"); return go("/registro-rientri"); }
+      getFresh("rientri", id).then((x) => {
+        if (!x) { toast.err("Rientro non trovato"); return go(collab ? "/" : "/registro-rientri"); }
+        orig.current = { ...vuoto(), ...x };
         setR({ ...vuoto(), ...x });
         if (!admin) audit("view", "rientri", id, x.numero);
-      }).catch((e) => toast.err("Errore di lettura: " + e.code));
+      }).catch((e) => { toast.err(e.code === "permission-denied" ? "Questo rientro non è disponibile" : "Errore di lettura: " + e.code); if (collab) go("/"); });
     } else if (admin) {
       try { const d = localStorage.getItem(draftKey); if (d) { setR((x) => ({ ...vuoto(), ...JSON.parse(d), azienda: JSON.parse(d).azienda || x.azienda })); toast.info("Bozza ripristinata"); } } catch (e) { }
     }
+  }, [id]);
+  // proposte di modifica / avvisi legati a questo rientro (admin: tutte; collaudatore: le sue)
+  useEffect(() => {
+    if (!id || ro) return;
+    return watchProposte((rows) => setProposte(rows.filter((p) => p.rientro_id === id)));
   }, [id]);
   // numero suggerito: progressivo separato per Power e Service
   useEffect(() => {
@@ -89,12 +101,21 @@ export function RientroForm({ id }) {
     if (dup && !(await confirmDialog("Numero già usato", `Esiste già un rientro ${aziendaLabel(r.azienda)} con numero ${r.numero}. Salvare comunque?`, "Salva comunque"))) return;
     const body = { ...r };
     if (body.stato === "chiuso" && !body.data_chiusura) body.data_chiusura = isoDay();
+    // qualcun altro (es. il collaudatore) ha salvato nel frattempo? Avviso prima di sovrascrivere
+    if (id && orig.current) {
+      try {
+        const now = await getFresh("rientri", id);
+        if (now && now.updated_at && now.updated_at !== orig.current.updated_at && now.updated_by !== session.user.email
+          && !(await confirmDialog("Rientro modificato nel frattempo", `${now.updated_by === "collaudatore@macepower.qc" ? "Luigi" : now.updated_by} lo ha salvato ${fmtDT(now.updated_at)}. Se salvi ora sovrascrivi le sue modifiche. Consiglio: annulla e ricarica la pagina.`, "Sovrascrivi"))) return;
+      } catch (e) { }
+    }
     setBusy(true);
     const label = `Rientro ${body.numero} · ${body.matricola || body.mittente || ""}`;
     try {
-      if (id) { await update("rientri", id, body, label); setR(body); toast.ok("Rientro aggiornato"); }
+      if (id) { await update("rientri", id, body, label); const fresh = await getFresh("rientri", id).catch(() => null); orig.current = { ...vuoto(), ...(fresh || body) }; setR(orig.current); toast.ok("Rientro aggiornato"); }
       else {
-        const x = await create("rientri", { ...body, uid: crypto.randomUUID() }, label);
+        // ogni nuovo rientro arriva subito anche al collaudatore
+        const x = await create("rientri", { ...body, per_collaudo: true, uid: crypto.randomUUID() }, label);
         await flushPending("rientri", x.id, pending); setPending([]);
         try { localStorage.removeItem(draftKey); } catch (e) { }
         touched.current = false; toast.ok("Rientro registrato"); go("/rientro/" + x.id); return;
@@ -115,10 +136,62 @@ export function RientroForm({ id }) {
     catch (e) { toast.err("Errore: " + e.code); }
   };
 
+  // ---------- Azioni del collaudatore ----------
+  const label = `Rientro ${r.numero} · ${r.matricola || r.mittente || ""}`;
+  const mod1 = collab && orig.current ? diffP1(orig.current, r) : {};
+  const mod2 = collab && orig.current ? diffP2(orig.current, r) : {};
+  const nMod1 = Object.keys(mod1).length, nMod2 = Object.keys(mod2).length;
+  const inAttesa = proposte.filter((p) => p.tipo === "modifica" && p.stato === "in_attesa");
+  const ricarica = async () => { const x = await getFresh("rientri", id); orig.current = { ...vuoto(), ...x }; return orig.current; };
+  const prendiInCarico = async () => {
+    setBusy(true);
+    try { await patch("rientri", id, { per_collaudo: true, collaudo_presa_at: new Date().toISOString() }, label); const x = await ricarica(); setR((y) => ({ ...y, collaudo_presa_at: x.collaudo_presa_at, updated_at: x.updated_at })); toast.ok("Rientro preso in carico"); setParte(2); }
+    catch (e) { toast.err("Non riuscito: " + (e.code || e.message)); }
+    setBusy(false);
+  };
+  // salva solo i campi della Parte 2 cambiati (+ eventuale "completato"), poi avvisa Biagio se serve
+  const salvaCollaudo = async (completa) => {
+    if (completa) {
+      const m = mancaCollaudo(r);
+      if (m.length) { setParte(2); return toast.err("Per dire «completato» manca: " + m.join(", ")); }
+    } else if (!nMod2) return toast.info("Nessuna modifica al collaudo da salvare");
+    const giaCompleto = !!(orig.current && orig.current.collaudo_completato);
+    const now = new Date().toISOString();
+    const body = { per_collaudo: true, ...Object.fromEntries(Object.entries(mod2).map(([k, v]) => [k, v.dopo])),
+      ...(orig.current.collaudo_presa_at ? {} : { collaudo_presa_at: now }),
+      ...(completa ? { collaudo_completato: true, collaudo_completato_at: now } : giaCompleto ? { collaudo_modificato_at: now } : {}) };
+    setBusy(true);
+    try {
+      await patch("rientri", id, body, label);
+      if (completa) await sendProposta({ tipo: "collaudo_completato", rientro: { ...r, id } });
+      else if (giaCompleto) await sendProposta({ tipo: "collaudo_modificato", rientro: { ...r, id }, motivo: "Campi cambiati: " + Object.keys(mod2).map((k) => LABEL_P2[k] || k).join(", ") });
+      const x = await ricarica();
+      setR((y) => ({ ...y, ...Object.fromEntries(Object.keys(body).map((k) => [k, x[k]])), updated_at: x.updated_at }));
+      touched.current = nMod1 > 0;
+      toast.ok(completa ? "Collaudo completato: Biagio riceve l'avviso" : giaCompleto ? "Collaudo aggiornato: Biagio riceve l'avviso" : "Collaudo salvato");
+    } catch (e) { toast.err("Salvataggio non riuscito: " + (e.code || e.message)); }
+    setBusy(false);
+  };
+  const inviaProposta = async () => {
+    if (motivo.trim().length < 3) return toast.err("Scrivi il motivo delle modifiche");
+    setBusy(true);
+    try {
+      await sendProposta({ tipo: "modifica", rientro: { ...orig.current, id }, modifiche: mod1, motivo: motivo.trim() });
+      // la Parte 1 torna come è nel database finché Biagio non approva
+      setR((y) => ({ ...y, ...Object.fromEntries(Object.keys(mod1).map((k) => [k, orig.current[k]])) }));
+      touched.current = nMod2 > 0;
+      setPropOpen(false); setMotivo("");
+      toast.ok("Proposta inviata a Biagio: la vedrai approvata o rifiutata qui sotto");
+    } catch (e) { toast.err("Invio non riuscito: " + (e.code || e.message)); }
+    setBusy(false);
+  };
+  const annullaP1 = () => setR((y) => ({ ...y, ...Object.fromEntries(Object.keys(mod1).map((k) => [k, orig.current[k]])) }));
+  const scol = collab || admin ? statoCollaudo(r) : null;
+
   const inp = (k, ph = "", extra = {}) => html`<input class="inp" placeholder=${ph} value=${r[k]} disabled=${ro} onInput=${(e) => set(k, e.target.value)} ...${extra} />`;
   const date = (k) => html`<input type="date" class="inp" value=${r[k]} disabled=${ro} onInput=${(e) => set(k, e.target.value)} />`;
   const ta = (k, rows = 3, ph = "") => html`<textarea class="inp" rows=${rows} placeholder=${ph} value=${r[k]} disabled=${ro} onInput=${(e) => set(k, e.target.value)}></textarea>`;
-  const seg = (k, opts) => html`<div class="seg">${opts.map((o) => html`<button type="button" key=${o.v} disabled=${ro} class=${"seg-b" + (r[k] === o.v ? " on" : "") + (o.c ? " " + o.c : "")}
+  const seg = (k, opts, dis = ro) => html`<div class="seg">${opts.map((o) => html`<button type="button" key=${o.v} disabled=${dis} class=${"seg-b" + (r[k] === o.v ? " on" : "") + (o.c ? " " + o.c : "")}
     onClick=${() => set(k, r[k] === o.v ? "" : o.v)}>${o.l}</button>`)}</div>`;
   // tabella check SI/NO o OK/KO con note
   const checkTable = (grp, voci, [a, b], altroKey, head) => html`<div class="tbl-wrap"><table class="tbl chk-tbl">
@@ -137,7 +210,7 @@ export function RientroForm({ id }) {
       <div class="form-grid">
         <${Field} label="Numero rientro *" hint=${dup ? html`<span class="warn">⚠ Numero già usato da un altro rientro ${aziendaLabel(az)}</span>` : `Progressivo ${aziendaLabel(az)} (NN/AA)`}>${inp("numero")}</${Field}>
         <${Field} label="Rientro in garanzia? *">${seg("garanzia", GARANZIA.map((g) => ({ ...g, c: g.v === "si" ? "g" : g.v === "da_valutare" ? "a" : "" })))}</${Field}>
-        <${Field} label="Azienda *"><div class="az-inline"><${AziendaTag} v=${az} />${!ro && html` <button class="link-btn" onClick=${() => { set("azienda", az === "service" ? "power" : "service"); if (!id) set("numero", ""); }}>
+        <${Field} label="Azienda *"><div class="az-inline"><${AziendaTag} v=${az} />${admin && html` <button class="link-btn" onClick=${() => { set("azienda", az === "service" ? "power" : "service"); if (!id) set("numero", ""); }}>
           cambia in ${az === "service" ? "MACE POWER" : "MACE SERVICE"}</button>`}</div></${Field}>
         <${Field} label="Numero DDT">${inp("numero_ddt", "es. 304/2026")}</${Field}>
         <${Field} label="Data rientro *">${date("data")}</${Field}>
@@ -171,9 +244,10 @@ export function RientroForm({ id }) {
       <div class="form-grid">
         <${Field} label="Accettato da">${inp("accettato_da")}</${Field}>
         <${Field} label="Data accettazione">${date("data_accettazione")}</${Field}>
-        <div class="full"><${SignaturePad} label="Firma accettazione" value=${r.firma_accettazione} disabled=${ro}
+        <div class="full"><${SignaturePad} label="Firma accettazione" value=${r.firma_accettazione} disabled=${ro || collab}
           firmatario=${(r.firma_accettazione && r.firma_accettazione.firmatario) || r.accettato_da} onChange=${(f) => set("firma_accettazione", f)} /></div>
-        <div class="full"><${Allegati} parentType="rientri" parentId=${id} disabled=${ro} pending=${pending} onPending=${setPending} /></div>
+        <div class="full"><${Allegati} parentType="rientri" parentId=${id} disabled=${ro} pending=${pending} onPending=${setPending}
+          canDelete=${collab ? (a) => a.created_by === session.user.email : null} /></div>
       </div>
     </${Card}>`;
 
@@ -209,15 +283,27 @@ export function RientroForm({ id }) {
     </${Card}>`;
 
   return html`<div>
-    <a class="back" href="#/registro-rientri"><${Icon} n="back" s=${14} /> Registro Rientri</a>
+    <a class="back" href=${collab ? "#/" : "#/registro-rientri"}><${Icon} n="back" s=${14} /> ${collab ? "Rientri da collaudare" : "Registro Rientri"}</a>
     <${PageHeader} title=${id ? "Rientro trasformatore" : "Nuovo rientro trasformatore"} subtitle=${[r.numero && "N° " + r.numero, r.matricola && "Matr. " + r.matricola, r.mittente].filter(Boolean).join(" · ")}>
-      <${AziendaTag} v=${az} />${r.garanzia && html` <${Badge} v=${"g_" + r.garanzia} />`} <${Badge} v=${fase} />${ko > 0 && html` <span class="badge b-red">${ko} KO</span>`} <${Badge} v=${r.stato} />
+      <${AziendaTag} v=${az} />${r.garanzia && html` <${Badge} v=${"g_" + r.garanzia} />`} <${Badge} v=${fase} />${ko > 0 && html` <span class="badge b-red">${ko} KO</span>`} <${Badge} v=${r.stato} />${collab && html` <${Badge} v=${scol} />`}
       ${id && html`<button class="btn outline" onClick=${() => pdfRientro({ ...r, id })}><${Icon} n="download" /> PDF</button>`}
       ${admin && id && html`<button class="btn ghost danger-t" title="Elimina" onClick=${elimina}><${Icon} n="trash" /></button>`}
       ${admin && html`<button class="btn primary" disabled=${busy} onClick=${salva}>${busy ? html`<span class="spin sm"></span>` : html`<${Icon} n="save" />`} Salva</button>`}
     </${PageHeader}>
     ${az === "service" && html`<div class="az-banner"><img src="img/mace-service.png" alt="Mace Service" /><span>Rientro registrato per conto di <b>MACE SERVICE</b></span></div>`}
     ${ro && html`<div class="ro-note"><${Icon} n="lock" s=${14} /> Modalità sola consultazione (Ospite). Modifiche disabilitate.</div>`}
+    ${collab && !r.collaudo_presa_at && html`<div class="collab-call"><div><b>Nuovo rientro da collaudare</b><span class="muted small block">Prendilo in carico quando inizi: Biagio vede che te ne stai occupando.</span></div>
+      <button class="btn primary" disabled=${busy} onClick=${prendiInCarico}><${Icon} n="hardhat" /> Prendi in carico</button></div>`}
+    ${collab && html`<div class="ro-note"><${Icon} n="note" s=${14} /> Parte 2 (collaudo): la salvi direttamente. Parte 1 (accettazione): puoi correggerla, ma le modifiche arrivano a Biagio con il motivo e valgono solo dopo la sua approvazione.</div>`}
+    ${admin && r.per_collaudo && html`<div class="ro-note"><${Icon} n="hardhat" s=${14} /> Collaudatore: <${Badge} v=${scol} />${r.collaudo_presa_at ? ` · preso in carico ${fmtDT(r.collaudo_presa_at)}` : ""}${r.collaudo_completato_at ? ` · completato ${fmtDT(r.collaudo_completato_at)}` : ""}
+      ${inAttesa.length > 0 && html` · <a href="#/collaudatore"><b class="t-amber">${inAttesa.length} modifiche alla Parte 1 da approvare</b></a>`}</div>`}
+    ${(collab || admin) && proposte.filter((p) => p.tipo === "modifica").length > 0 && html`<${Card} title="Modifiche alla Parte 1 proposte dal collaudatore" right=${html`<span class="muted small">${inAttesa.length} in attesa</span>`}>
+      <div class="segn-list">${proposte.filter((p) => p.tipo === "modifica").slice(0, 8).map((p) => html`<div key=${p.id} class=${"segn" + (p.stato === "in_attesa" ? " new" : "")}>
+        <div class="segn-h"><${Badge} v=${p.stato} /><span class="muted small">${ago(p.ts)}</span>${admin && p.stato === "in_attesa" && html`<span class="grow"></span><a class="btn outline sm" href="#/collaudatore">Approva o rifiuta</a>`}</div>
+        <${DiffTable} modifiche=${p.modifiche} />
+        <p class="segn-t"><b>Motivo:</b> ${p.motivo}</p>
+        ${p.nota_admin && html`<div class="segn-r"><${Icon} n="back" s=${12} /> Risposta di Biagio: ${p.nota_admin}</div>`}</div>`)}</div>
+    </${Card}>`}
     ${ro && html`<${GuestPanel} entity="rientri" id=${id} label=${`Rientro ${r.numero} · ${r.matricola || r.mittente || ""}`} />`}
 
     <div class="tabs part-tabs">
@@ -229,8 +315,10 @@ export function RientroForm({ id }) {
     ${parte === 2 && P2}
     ${parte === 3 && html`<${Card} title="Stato pratica">
       <div class="form-grid">
-        <${Field} label="Stato">${seg("stato", [{ v: "aperto", l: "Aperto" }, { v: "chiuso", l: "Chiuso", c: "g" }])}</${Field}>
-        <${Field} label="Data chiusura">${date("data_chiusura")}</${Field}>
+        <${Field} label="Stato">${seg("stato", [{ v: "aperto", l: "Aperto" }, { v: "chiuso", l: "Chiuso", c: "g" }], ro || collab)}</${Field}>
+        <${Field} label="Data chiusura"><input type="date" class="inp" value=${r.data_chiusura} disabled=${ro || collab} onInput=${(e) => set("data_chiusura", e.target.value)} /></${Field}>
+        ${admin && id && html`<${Field} label="Collaudatore (Luigi)" hint="Se attivo, Luigi vede questo rientro e può compilare il collaudo">
+          <label class="chk"><input type="checkbox" checked=${r.per_collaudo === true} onChange=${(e) => set("per_collaudo", e.target.checked)} /> Visibile al collaudatore</label></${Field}>`}
       </div></${Card}>
       ${id ? html`<${Card} title="Storico aggiornamenti" right=${html`<span class="muted small">${(r.storico || []).length} voci</span>`}>
         ${(r.storico || []).length === 0 ? html`<p class="muted small">Nessun aggiornamento registrato.</p>` : html`<div class="timeline">
@@ -246,6 +334,23 @@ export function RientroForm({ id }) {
       <button class="btn outline" disabled=${parte === 1} onClick=${() => setParte(parte - 1)}><${Icon} n="back" /> Indietro</button>
       <div class="row-gap">${parte < 3 && html`<button class="btn outline" onClick=${() => setParte(parte + 1)}>Avanti <${Icon} n="next" /></button>`}
         <button class="btn primary" disabled=${busy} onClick=${salva}><${Icon} n="save" /> ${!id && parte === 1 ? "Salva Parte 1" : "Salva rientro"}</button></div></div>`}
+    ${collab && html`<div class="row-between wiz-nav collab-save">
+      ${parte === 1 ? html`<span class="muted small">${nMod1 ? `${nMod1} campi modificati nella Parte 1 (non ancora inviati)` : "Nessuna modifica alla Parte 1"}</span>
+        <div class="row-gap">${nMod1 > 0 && html`<button class="btn ghost" onClick=${annullaP1}>Annulla modifiche</button>`}
+          <button class="btn primary" disabled=${busy || !nMod1} onClick=${() => setPropOpen(true)}><${Icon} n="megaphone" /> Proponi modifiche a Biagio</button></div>`
+      : html`<span class="muted small">${r.collaudo_completato ? html`<${Icon} n="checkCircle" s=${14} cls="t-green" /> Collaudo segnato come completato${nMod2 ? " · salvando avvisi di nuovo Biagio" : ""}` : nMod2 ? `${nMod2} campi del collaudo da salvare` : "Collaudo salvato"}</span>
+        <div class="row-gap">
+          <button class="btn outline" disabled=${busy || !nMod2} onClick=${() => salvaCollaudo(false)}><${Icon} n="save" /> Salva collaudo</button>
+          ${!r.collaudo_completato && html`<button class="btn primary" disabled=${busy} onClick=${() => salvaCollaudo(true)}><${Icon} n="checkCircle" /> Collaudo completato</button>`}</div>`}
+    </div>`}
+    <${Modal} open=${propOpen} wide onClose=${() => setPropOpen(false)} title=${"Proposta di modifica · Rientro " + (orig.current ? orig.current.numero : "")}
+      footer=${html`<button class="btn outline" onClick=${() => setPropOpen(false)}>Annulla</button>
+        <button class="btn primary" disabled=${busy} onClick=${inviaProposta}><${Icon} n="megaphone" /> Invia a Biagio</button>`}>
+      <p class="muted small">Biagio vede questo confronto e decide se approvare. Finché non approva, la Parte 1 resta com'è.</p>
+      <${DiffTable} modifiche=${mod1} />
+      <${Field} label="Perché le modifichi? *" full><textarea class="inp" rows="3" maxlength="2000" placeholder="es. la matricola sulla targa è diversa da quella scritta in accettazione"
+        value=${motivo} onInput=${(e) => setMotivo(e.target.value)}></textarea></${Field}>
+    </${Modal}>
     ${id && html`<p class="meta muted small">Registrato ${fmtDT(r.created_at)} da ${r.created_by || "—"}${r.updated_by ? ` · Ultima modifica ${fmtDT(r.updated_at)} da ${r.updated_by}` : ""}</p>`}
   </div>`;
 }

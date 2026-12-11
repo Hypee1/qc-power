@@ -75,3 +75,36 @@ export const koRientro = (r) => vals(r.prove).filter((v) => v === "ko").length;
 export const collaudoFatto = (r) => !!(r.data_verifica || r.verificato_da);
 export const faseRientro = (r) => (collaudoFatto(r) ? "collaudato" : vals(r.prove).length ? "in_collaudo" : "da_collaudare");
 export const proveFatte = (r) => PROVE_RIENTRO.filter(([k]) => r.prove && r.prove[k] && r.prove[k].v).length;
+
+// ---------- Collaudatore ----------
+import { COLLAUDO, CAMPI_P1, CAMPI_P2 } from "../config.js";
+// true se il numero del rientro è uguale o successivo alla soglia (es. 12/26), per Power e Service
+export function daSogliaCollaudo(r) {
+  const p = parseNum(r.numero), s = parseNum(COLLAUDO.daNumero);
+  if (!p || !s) return false;
+  return p.yy > s.yy || (p.yy === s.yy && p.n >= s.n);
+}
+const uguali = (a, b) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+// Campi cambiati tra due versioni: { campo: { prima, dopo } }
+export function diffCampi(prima, dopo, campi) {
+  const out = {};
+  campi.forEach((k) => { if (!uguali(prima[k], dopo[k])) out[k] = { prima: prima[k] ?? "", dopo: dopo[k] ?? "" }; });
+  return out;
+}
+export const diffP1 = (prima, dopo) => diffCampi(prima, dopo, CAMPI_P1.map(([k]) => k));
+export const diffP2 = (prima, dopo) => diffCampi(prima, dopo, CAMPI_P2);
+// Stato del lavoro del collaudatore su un rientro
+export const statoCollaudo = (r) => (r.collaudo_completato ? "col_completato" : r.collaudo_presa_at ? "col_preso" : "col_nuovo");
+// Cosa manca per dire "collaudo completato al 100%"
+export function mancaCollaudo(r) {
+  const m = [];
+  const prove = PROVE_RIENTRO.filter(([k]) => k !== "altro");
+  const vuote = prove.filter(([k]) => !(r.prove && r.prove[k] && r.prove[k].v));
+  if (vuote.length) m.push(`${vuote.length} prove senza esito OK/KO`);
+  if (r.prove && r.prove.altro && r.prove.altro.v && !String(r.prove_altro || "").trim()) m.push("specifica la prova «Altro»");
+  if (!r.targa_verifica) m.push("dati di targa confermati o difformi");
+  if (!String(r.verificato_da || "").trim()) m.push("«Verificato da»");
+  if (!r.data_verifica) m.push("data verifica");
+  if (!(r.firma_verifica && r.firma_verifica.signature_data)) m.push("firma verifica");
+  return m;
+}

@@ -1,6 +1,6 @@
 import { html, useState, Icon, Badge, PageHeader, Card, Spinner, Empty, toast, confirmDialog, fmtDate, norm, download, csv, go, toDate, isoDay } from "../ui.js";
 import { isAdmin, remove } from "../store.js";
-import { useCollections, byDateDesc, faseRientro, koRientro } from "./common.js";
+import { useCollections, byDateDesc, faseRientro, koRientro, statoCollaudo } from "./common.js";
 import { GuestRowActions } from "../guest.js";
 import { pdfRientro, pdfRegistroRientri } from "../pdf.js";
 import { AziendaTabs, AziendaTag, aziendaOf, aziendaLabel, tabMemo } from "../azienda.js";
@@ -77,7 +77,8 @@ export function RegistroRientri() {
               <small class="muted block">${[x.potenza && x.potenza + " kVA", x.gruppo, x.costruttore].filter(Boolean).join(" · ")}</small>
               ${x.isolamento && html`<${Badge} v=${x.isolamento} />`}</td>
             <td>${x.garanzia ? html`<${Badge} v=${"g_" + x.garanzia} />` : html`<span class="muted">—</span>`}</td>
-            <td><${Badge} v=${f} />${ko > 0 && html` <span class="badge b-red">${ko} KO</span>`}</td>
+            <td><${Badge} v=${f} />${ko > 0 && html` <span class="badge b-red">${ko} KO</span>`}
+              ${admin && x.per_collaudo && html`<small class="block col-st" title="Stato del lavoro del collaudatore Luigi"><${Icon} n="hardhat" s=${11} /> <${Badge} v=${statoCollaudo(x)} /></small>`}</td>
             <td><${Badge} v=${x.stato || "aperto"} /></td>
             <td class="r nowrap" onClick=${(e) => e.stopPropagation()}>
               ${admin && f !== "collaudato" && html`<a class="btn outline sm" title="Compila / aggiorna Parte 2" href=${"#/rientro/" + x.id + "?p2"}><${Icon} n="zap" s=${14} /> Collaudo</a>`}

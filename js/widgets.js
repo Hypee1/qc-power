@@ -160,7 +160,7 @@ export async function openDataUrl(a) {
 }
 
 // parentId null = record nuovo: i file restano "in attesa" e si caricano al primo salvataggio (pending/onPending)
-export function Allegati({ parentType, parentId, disabled, pending, onPending, legacy = [], label = "Allegati (foto / documenti)", accept = "image/jpeg,image/png,image/webp,image/gif,application/pdf,.doc,.docx,.xls,.xlsx,.txt", btn = "Allega file" }) {
+export function Allegati({ parentType, parentId, disabled, pending, onPending, canDelete, legacy = [], label = "Allegati (foto / documenti)", accept = "image/jpeg,image/png,image/webp,image/gif,application/pdf,.doc,.docx,.xls,.xlsx,.txt", btn = "Allega file" }) {
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -191,7 +191,8 @@ export function Allegati({ parentType, parentId, disabled, pending, onPending, l
   const del = async (a, i) => {
     if (a.id) {
       if (!(await confirmDialog("Eliminare l'allegato?", a.name))) return;
-      await delAllegato(a.id, a.parts); load();
+      try { await delAllegato(a.id, a.parts); } catch (e) { toast.err("Eliminazione non riuscita: " + (e.code || e.message)); }
+      load();
     } else onPending(pending.filter((_, j) => j !== i));
   };
   const all = [...(rows || []), ...(pending || [])];
@@ -214,7 +215,7 @@ export function Allegati({ parentType, parentId, disabled, pending, onPending, l
         <div class="att-a">
           <button type="button" class="btn ghost icon sm" title="Apri" onClick=${() => openDataUrl(a)}><${Icon} n="eye" s=${14} /></button>
           ${!a.id && html`<span class="badge b-amber">da salvare</span>`}
-          ${!disabled && html`<button type="button" class="btn ghost icon sm" title="Rimuovi" onClick=${() => del(a, i - (rows || []).length)}><${Icon} n="trash" s=${14} /></button>`}
+          ${!disabled && (!canDelete || !a.id || canDelete(a)) && html`<button type="button" class="btn ghost icon sm" title="Rimuovi" onClick=${() => del(a, i - (rows || []).length)}><${Icon} n="trash" s=${14} /></button>`}
         </div></div>`)}
     </div>
     ${legacy.length > 0 && html`<details class="legacy-att"><summary>${legacy.length} allegati del vecchio gestionale (solo riferimento)</summary>

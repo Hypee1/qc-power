@@ -8,6 +8,7 @@ import { deviceInfo, netInfo } from "./device.js";
 // ---------- Utente corrente ----------
 export const session = { user: null, sid: null, beat: null };
 export const isAdmin = () => session.user && session.user.role === "admin";
+export const isCollab = () => !!session.user && session.user.role === "collaudatore";
 
 // ---------- Cache in memoria (meno letture = gratis su piano Spark) ----------
 const cache = new Map();
@@ -52,6 +53,22 @@ export async function update(col, id, data, label) {
   emit(col);
   audit("update", col, id, label);
 }
+// Aggiorna SOLO i campi passati (sostituisce per intero le mappe, es. "prove"): serve al collaudatore,
+// che può toccare solo la Parte 2, e all'admin quando approva una proposta di modifica.
+export async function patch(col, id, data, label, action = "update") {
+  const body = { ...clean(data), updated_at: stamp(), updated_by: session.user.email };
+  await updateDoc(doc(db, col, id), body);
+  if (cache.has(col)) cache.set(col, cache.get(col).map((x) => (x.id === id ? { ...x, ...body, id } : x)));
+  emit(col);
+  audit(action, col, id, label);
+  return body;
+}
+// Lettura sempre dal database (non dalla cache): serve quando un'altra persona può aver modificato il documento
+export async function getFresh(col, id) {
+  const s = await getDoc(doc(db, col, id));
+  return s.exists() ? { ...s.data(), id: s.id } : null;
+}
+
 export async function remove(col, id, label) {
   await deleteDoc(doc(db, col, id));
   if (cache.has(col)) cache.set(col, cache.get(col).filter((x) => x.id !== id));
@@ -144,7 +161,10 @@ export const delSegnalazione = (id) => deleteDoc(doc(db, "segnalazioni", id));
 // nella collezione allegati_parti e ricomposti all'apertura.
 const CHUNK = 900000;
 export async function listAllegati(parent_id) {
-  const s = await getDocs(query(collection(db, "allegati"), where("parent_id", "==", parent_id)));
+  // il collaudatore può leggere solo gli allegati dei rientri: il filtro serve perché il database accetti la richiesta
+  const filtri = [where("parent_id", "==", parent_id)];
+  if (isCollab()) filtri.push(where("parent_type", "==", "rientri"));
+  const s = await getDocs(query(collection(db, "allegati"), ...filtri));
   return s.docs.map((d) => ({ ...d.data(), id: d.id })).sort((a, b) => (a.created_at || "").localeCompare(b.created_at || ""));
 }
 export async function addAllegato(parent_type, parent_id, file) {
@@ -187,4 +207,39 @@ export async function wipeCollection(col) {
     await b.commit();
   }
   invalidate(col);
+}
+
+// ---------- Collaudatore (Luigi) ----------
+// Rientri inviati al collaudatore, in tempo reale (per lui: solo questi; per l'admin: tutti quelli con il flag)
+export function watchRientriCollaudo(cb) {
+  return onSnapshot(query(collection(db, "rientri"), where("per_collaudo", "==", true)),
+    (s) => cb(s.docs.map((d) => ({ ...d.data(), id: d.id }))), (e) => console.warn("rientri collaudo", e.code));
+}
+// Proposte di modifica (Parte 1) e avvisi di collaudo completato
+// admin: tutte · collaudatore: solo le sue (il database rifiuta il resto)
+export function watchProposte(cb) {
+  const q = isAdmin() ? query(collection(db, "proposte_rientri"), orderBy("ts", "desc"), limit(300))
+    : query(collection(db, "proposte_rientri"), where("email", "==", session.user.email));
+  return onSnapshot(q, (s) => cb(s.docs.map((d) => ({ ...d.data(), id: d.id })).sort((a, b) => (b.ts?.seconds || 0) - (a.ts?.seconds || 0))),
+    (e) => { console.warn("proposte", e.code); cb([]); });
+}
+export async function sendProposta({ tipo, rientro, modifiche = {}, motivo = "" }) {
+  const body = { tipo, rientro_id: rientro.id, numero: String(rientro.numero || "").slice(0, 40), azienda: rientro.azienda || "power",
+    modifiche: tipo === "modifica" ? JSON.parse(JSON.stringify(modifiche)) : {}, motivo: String(motivo || "").slice(0, 2000),
+    autore: session.user.label, email: session.user.email, stato: tipo === "modifica" ? "in_attesa" : "nuova", ts: serverTimestamp() };
+  await addDoc(collection(db, "proposte_rientri"), body);
+  audit(tipo === "modifica" ? "proposta" : "collaudo", "rientri", rientro.id, `Rientro ${rientro.numero}`, tipo === "modifica" ? motivo : tipo);
+}
+export const setProposta = (id, data) => updateDoc(doc(db, "proposte_rientri", id), data);
+export const delProposta = (id) => deleteDoc(doc(db, "proposte_rientri", id));
+// Segna come "inviati al collaudatore" i rientri esistenti dal numero indicato in poi (una volta sola per rientro)
+export async function flagRientriCollaudo(rows, daSoglia) {
+  const todo = rows.filter((r) => r.per_collaudo === undefined && daSoglia(r));
+  for (let i = 0; i < todo.length; i += 400) {
+    const b = writeBatch(db);
+    todo.slice(i, i + 400).forEach((r) => b.update(doc(db, "rientri", r.id), { per_collaudo: true }));
+    await b.commit();
+  }
+  if (todo.length) { invalidate("rientri"); audit("update", "rientri", "*", `Inviati al collaudatore ${todo.length} rientri`); }
+  return todo.length;
 }

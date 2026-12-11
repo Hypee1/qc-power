@@ -6,6 +6,7 @@ export const AZIONI = {
   create: ["Creazione", "blue"], update: ["Modifica", "amber"], delete: ["Eliminazione", "red"], pdf_download: ["Download PDF", "violet"],
   view: ["Visualizzazione", "zinc"], sollecito: ["Sollecito", "red"], nota: ["Nota ospite", "blue"], allegato: ["Allegato", "blue"],
   import: ["Import dati", "violet"], password: ["Cambio password", "amber"], ripresa_sessione: ["Ripresa sessione", "zinc"],
+  proposta: ["Proposta modifica (collaudatore)", "amber"], collaudo: ["Avviso collaudo", "green"], risposta: ["Risposta", "blue"],
 };
 const CAT = { accessi: ["login", "logout", "timeout", "login_fallito"], modifiche: ["create", "update", "delete", "allegato", "import"], documenti: ["pdf_download", "view"], ospite: ["sollecito", "nota"] };
 const ENT = { controlli: "controllo", nc: "nc", ddt: "ddt", commesse: "commessa", segnalazioni: "segnalazione", audit_clienti: "audit cliente", eventi: "evento", soggetti: "anagrafica", near_miss: "near miss", richieste: "richiesta" };
@@ -32,7 +33,7 @@ export function AuditLog() {
     <${Card}>
       <div class="filters">
         <select class="inp" value=${cat} onChange=${(e) => setCat(e.target.value)}><option value="">Tutte le categorie</option><option value="accessi">Accessi</option><option value="modifiche">Modifiche</option><option value="documenti">Visualizzazioni & PDF</option><option value="ospite">Solleciti & note</option></select>
-        <select class="inp" value=${chi} onChange=${(e) => setChi(e.target.value)}><option value="">Tutti gli utenti</option><option value="admin">Admin</option><option value="ospite">Ospite</option></select>
+        <select class="inp" value=${chi} onChange=${(e) => setChi(e.target.value)}><option value="">Tutti gli utenti</option><option value="admin">Admin</option><option value="collaudatore">Collaudatore</option><option value="ospite">Ospite</option></select>
         <span class="muted small">${f.length} eventi</span>
       </div>
       ${groups.length === 0 ? html`<${Empty} text="Nessun evento." />` : groups.map((g) => html`<div class="day-g">

@@ -3,9 +3,11 @@ antiFrame();
 consoleWarning();
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "../vendor/firebase.js";
 import { auth, EMU } from "./fb.js";
-import { ACCOUNTS, APP } from "./config.js";
+import { ACCOUNTS, APP, COLLAUDO } from "./config.js";
 import { html, render, useState, useEffect, useRef, Icon, Toasts, ConfirmHost, toast, pad } from "./ui.js";
-import { session, isAdmin, logAccess, startSession, endSession, heartbeat, watchSegnalazioni, invalidate, list, audit } from "./store.js";
+import { session, isAdmin, isCollab, logAccess, startSession, endSession, heartbeat, watchSegnalazioni, watchProposte, watchRientriCollaudo, flagRientriCollaudo, invalidate, list, audit } from "./store.js";
+import { CollaudoHome, CollaudoAdmin } from "./views/collaudo.js";
+import { daSogliaCollaudo } from "./views/common.js";
 import { Dashboard } from "./views/dashboard.js";
 import { ControlloForm } from "./views/controllo.js";
 import { RegistroControlli } from "./views/registro-controlli.js";
@@ -75,18 +77,31 @@ const NAV = [
   { p: "/rientro", l: "Rientro Trasformatore", i: "undo", admin: true },
   { p: "/registro-rientri", l: "Registro Rientri", i: "zap" },
   { p: "/resistenze", l: "Resistenze Fuori Cassa", i: "activity", match: "/resistenza" },
+  { p: "/collaudatore", l: "Collaudatore (Luigi)", i: "hardhat", admin: true, badge: "col" },
   { p: "/strumenti", l: "Assegnazione Strumenti", i: "ruler" },
   { sep: "Anagrafiche" },
   { p: "/anagrafica", l: "Fornitori & Clienti", i: "building" },
   { sep: "Amministrazione", admin: true },
-  { p: "/segnalazioni", l: "Segnalazioni", i: "bell", admin: true, badge: true },
+  { p: "/segnalazioni", l: "Segnalazioni", i: "bell", admin: true, badge: "seg" },
   { p: "/console", l: "Console accessi", i: "terminal", admin: true },
   { p: "/audit", l: "Log attività", i: "history", admin: true },
   { p: "/impostazioni", l: "Impostazioni & Import", i: "layers", admin: true },
 ];
 
+// Menu del collaudatore: vede solo i rientri inviati a lui
+const NAV_COLLAB = [
+  { sep: "Collaudo rientri" },
+  { p: "/", l: "Rientri da collaudare", i: "zap" },
+];
+function viewCollab(a, b) {
+  if (a === "") return html`<${CollaudoHome} />`;
+  if (a === "rientro" && b) return html`<${RientroForm} id=${b} key=${b} />`;
+  return null;
+}
+
 function view(route) {
   const [, a, b] = route.split("/");
+  if (isCollab()) return viewCollab(a, b);
   const admin = isAdmin();
   switch (a) {
     case "": return html`<${Dashboard} />`;
@@ -112,6 +127,7 @@ function view(route) {
     case "audit": return admin ? html`<${AuditLog} />` : null;
     case "console": return admin ? html`<${Console} />` : null;
     case "segnalazioni": return admin ? html`<${Segnalazioni} />` : null;
+    case "collaudatore": return admin ? html`<${CollaudoAdmin} />` : null;
     case "impostazioni": return admin ? html`<${Impostazioni} />` : null;
   }
   return null;
@@ -155,8 +171,8 @@ function Login() {
       <h2>Accesso riservato</h2>
       <p class="muted small">Scegli il profilo e inserisci la password.</p>
       <div class="who">
-        ${["admin", "guest"].map((k) => html`<button type="button" class=${"who-btn" + (who === k ? " on" : "")} onClick=${() => { setWho(k); setErr(""); }}>
-          <span class="who-ic"><${Icon} n=${k === "admin" ? "shield" : "eye"} s=${20} /></span>
+        ${["admin", "collab", "guest"].map((k) => html`<button type="button" class=${"who-btn" + (who === k ? " on" : "")} onClick=${() => { setWho(k); setErr(""); }}>
+          <span class="who-ic"><${Icon} n=${k === "admin" ? "shield" : k === "collab" ? "hardhat" : "eye"} s=${20} /></span>
           <span><b>${ACCOUNTS[k].label}${k === "admin" ? " (Admin)" : ""}</b><small>${ACCOUNTS[k].sub}</small></span></button>`)}
       </div>
       ${who && html`<form onSubmit=${submit} class="login-form">
@@ -208,7 +224,8 @@ function Shell({ route }) {
   const [mobile, setMobile] = useState(false);
   const [theme, setTheme] = useState(getTheme());
   const [nuove, setNuove] = useState(0);
-  const admin = isAdmin();
+  const [colN, setColN] = useState(0);
+  const admin = isAdmin(), collab = isCollab();
   useEffect(() => {
     if (!admin) return;
     let first = true, prev = 0;
@@ -218,35 +235,64 @@ function Shell({ route }) {
       first = false; prev = n; setNuove(n);
     });
   }, []);
+  // Admin: proposte di modifica e avvisi del collaudatore, in tempo reale
+  useEffect(() => {
+    if (!admin) return;
+    let first = true, visti = new Set();
+    return watchProposte((rows) => {
+      const aperte = rows.filter((r) => r.stato === "in_attesa" || r.stato === "nuova");
+      if (!first) aperte.filter((r) => !visti.has(r.id)).forEach((r) => {
+        toast.info(r.tipo === "modifica" ? `Luigi chiede di modificare il rientro ${r.numero}` : r.tipo === "collaudo_completato" ? `Luigi ha completato il collaudo del rientro ${r.numero}` : `Luigi ha modificato il collaudo del rientro ${r.numero}`);
+        invalidate("rientri");
+      });
+      first = false; visti = new Set(rows.map((r) => r.id)); setColN(aperte.length);
+    });
+  }, []);
+  // Collaudatore: avviso quando arriva un nuovo rientro o quando l'admin risponde a una proposta
+  useEffect(() => {
+    if (!collab) return;
+    let first = true, ids = new Set();
+    const u1 = watchRientriCollaudo((rows) => {
+      if (!first) rows.filter((r) => !ids.has(r.id)).forEach((r) => toast.info(`Nuovo rientro da collaudare: ${r.numero}`));
+      first = false; ids = new Set(rows.map((r) => r.id));
+    });
+    let firstP = true, st = new Map();
+    const u2 = watchProposte((rows) => {
+      if (!firstP) rows.forEach((r) => { const prima = st.get(r.id); if (prima === "in_attesa" && r.stato !== "in_attesa") toast.info(`La tua modifica al rientro ${r.numero} è stata ${r.stato === "approvata" ? "approvata" : "rifiutata"}`); });
+      firstP = false; st = new Map(rows.map((r) => [r.id, r.stato]));
+    });
+    return () => { u1(); u2(); };
+  }, []);
   useEffect(() => setMobile(false), [route]);
   const base0 = "/" + (route.split("/")[1] || "").split("?")[0];
   // le schede aperte evidenziano il loro registro (es. una NC aperta → Registro NC)
   const detail = route.split("?")[0].split("/")[2];
-  const base = detail ? ({ "/nc": "/registro-nc", "/controllo": "/registro-controlli", "/audit-cliente": "/registro-audit", "/near-miss": "/registro-near-miss", "/richiesta": "/registro-richieste", "/rientro": "/registro-rientri" }[base0] || base0) : base0;
+  const base = collab ? (base0 === "/rientro" ? "/" : base0) : detail ? ({ "/nc": "/registro-nc", "/controllo": "/registro-controlli", "/audit-cliente": "/registro-audit", "/near-miss": "/registro-near-miss", "/richiesta": "/registro-richieste", "/rientro": "/registro-rientri" }[base0] || base0) : base0;
   const logout = async () => { await doLogout("logout"); };
   const v = view(route.split("?")[0]);
   return html`<div class=${"shell" + (collapsed ? " collapsed" : "") + (mobile ? " mob-open" : "")}>
     <aside class="side">
       <div class="brand"><div class="logo"><${Icon} n="bolt" s=${18} /></div><div class="brand-t"><b>${APP.nome}</b><small>${APP.sotto}</small></div></div>
-      <nav>${NAV.filter((n) => !n.admin || admin).map((n) => n.sep
+      <nav>${(collab ? NAV_COLLAB : NAV).filter((n) => !n.admin || admin).map((n) => n.sep
         ? html`<div class="nav-sep">${n.sep}</div>`
         : html`<a href=${"#" + n.p} class=${"nav" + (base === n.p || base === n.match ? " on" : "")} title=${n.l}><${Icon} n=${n.i} /><span>${n.l}</span>
-            ${n.badge && nuove > 0 && html`<em class="nav-badge">${nuove}</em>`}</a>`)}</nav>
+            ${n.badge === "seg" && nuove > 0 && html`<em class="nav-badge">${nuove}</em>`}${n.badge === "col" && colN > 0 && html`<em class="nav-badge">${colN}</em>`}</a>`)}</nav>
       <button class="collapse" onClick=${() => setCollapsed(!collapsed)}><${Icon} n=${collapsed ? "right" : "left"} /><span>Comprimi</span></button>
     </aside>
     <div class="main-wrap">
       <header class="top">
         <button class="btn ghost icon only-mob" onClick=${() => setMobile(!mobile)} aria-label="Menu"><${Icon} n="menu" /></button>
-        <${GlobalSearch} />
+        ${collab ? html`<div class="grow"></div>` : html`<${GlobalSearch} />`}
         <div class="top-r">
           <${Clock} />
           <${ThemePicker} theme=${theme} onChange=${(t) => { setTheme(t); applyTheme(t); }} />
-          ${admin && html`<a class="btn ghost icon bell" href="#/segnalazioni" title="Segnalazioni"><${Icon} n="bell" />${nuove > 0 && html`<em>${nuove}</em>`}</a>`}
-          <span class=${"role " + (admin ? "r-admin" : "r-guest")}><${Icon} n=${admin ? "shield" : "eye"} s=${12} />${admin ? "ADMIN" : "OSPITE"}</span>
+          ${admin && html`<a class="btn ghost icon bell" href=${nuove === 0 && colN > 0 ? "#/collaudatore" : "#/segnalazioni"} title="Segnalazioni e avvisi del collaudatore"><${Icon} n="bell" />${nuove + colN > 0 && html`<em>${nuove + colN}</em>`}</a>`}
+          <span class=${"role " + (admin ? "r-admin" : collab ? "r-collab" : "r-guest")}><${Icon} n=${admin ? "shield" : collab ? "hardhat" : "eye"} s=${12} />${admin ? "ADMIN" : collab ? "COLLAUDATORE" : "OSPITE"}</span>
           <button class="btn ghost icon" title="Esci" onClick=${logout}><${Icon} n="logout" /></button>
         </div>
       </header>
-      ${!admin && html`<div class="guest-bar"><${Icon} n="eye" s=${14} /> Modalità sola consultazione (Ospite). Puoi vedere tutto, sollecitare e lasciare note.</div>`}
+      ${collab && html`<div class="guest-bar collab-bar"><${Icon} n="hardhat" s=${14} /> Area collaudo: vedi i rientri dal n° ${COLLAUDO.daNumero} in poi. Il collaudo (Parte 2) lo salvi tu; le modifiche alla Parte 1 vanno approvate da Biagio.</div>`}
+      ${!admin && !collab && html`<div class="guest-bar"><${Icon} n="eye" s=${14} /> Modalità sola consultazione (Ospite). Puoi vedere tutto, sollecitare e lasciare note.</div>`}
       <main class="main">${v || html`<div class="card"><h3>Pagina non disponibile</h3><p class="muted">Non hai i permessi per questa sezione.</p><a class="btn outline" href="#/">Torna alla Dashboard</a></div>`}</main>
     </div>
     <div class="mob-veil" onClick=${() => setMobile(false)}></div>
@@ -275,11 +321,11 @@ function App() {
   const route = useRoute();
   useEffect(() => onAuthStateChanged(auth, async (u) => {
     if (!u) { session.user = null; setState("out"); return; }
-    const role = u.email === ACCOUNTS.admin.email ? "admin" : u.email === ACCOUNTS.guest.email ? "ospite" : null;
+    const role = u.email === ACCOUNTS.admin.email ? "admin" : u.email === ACCOUNTS.guest.email ? "ospite" : u.email === ACCOUNTS.collab.email ? "collaudatore" : null;
     if (!role) { await signOut(auth); toast.err("Account non autorizzato"); return; }
     // sessione più vecchia di 12 ore → si rientra (il database comunque la rifiuterebbe)
     if (await sessioneScaduta(u)) { await signOut(auth); session.user = null; sessionStorage.removeItem("qc-sid"); toast.info("Sessione scaduta (max 12 ore): accedi di nuovo"); setState("out"); return; }
-    session.user = { uid: u.uid, email: u.email, role, label: role === "admin" ? ACCOUNTS.admin.label : ACCOUNTS.guest.label };
+    session.user = { uid: u.uid, email: u.email, role, label: role === "admin" ? ACCOUNTS.admin.label : role === "collaudatore" ? ACCOUNTS.collab.label : ACCOUNTS.guest.label };
     const fresh = sessionStorage.getItem("qc-fresh-login");
     session.sid = sessionStorage.getItem("qc-sid");
     if (fresh || !session.sid) {
@@ -293,6 +339,9 @@ function App() {
     armIdle();
     clearInterval(session.maxAge);
     session.maxAge = setInterval(async () => { if (auth.currentUser && await sessioneScaduta(auth.currentUser)) { toast.info("Sessione scaduta (max 12 ore): accedi di nuovo"); doLogout("timeout"); } }, 5 * 60000);
+    // Admin: i rientri dal n° indicato in poi vengono inviati al collaudatore (solo quelli mai segnati, una volta sola)
+    if (role === "admin") list("rientri").then((rows) => flagRientriCollaudo(rows, daSogliaCollaudo))
+      .then((n) => n && toast.info(`${n} rientri inviati al collaudatore`)).catch((e) => console.warn("invio collaudatore", e.code));
     setState("in");
   }), []);
   return html`<${Toasts} /><${ConfirmHost} />

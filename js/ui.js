@@ -90,6 +90,9 @@ const BADGE = {
   positivo: ["Positivo", "green"], parziale_positivo: ["Parz. positivo", "teal"], parziale_negativo: ["Parz. negativo", "amber"], negativo: ["Negativo", "red"],
   evento: ["Evento", "violet"], scadenza: ["Scadenza", "amber"], audit_prev: ["Audit previsto", "teal"],
   sollecito: ["Sollecito", "red"], nota: ["Nota", "blue"], admin: ["Admin", "red"], ospite: ["Ospite", "blue"],
+  collaudatore: ["Collaudatore", "violet"], col_nuovo: ["Nuovo", "red"], col_preso: ["Preso in carico", "blue"], col_completato: ["Collaudo completato", "green"],
+  in_attesa: ["In attesa", "amber"], approvata: ["Approvata", "green"], rifiutata: ["Rifiutata", "red"],
+  modifica: ["Modifica Parte 1", "amber"], collaudo_completato: ["Collaudo completato", "green"], collaudo_modificato: ["Collaudo modificato", "blue"],
 };
 export function Badge({ v, label }) {
   if (!v) return html`<span class="muted">—</span>`;

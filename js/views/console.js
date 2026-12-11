@@ -3,6 +3,7 @@ import { recentRows, session } from "../store.js";
 import { Bars } from "./common.js";
 import { AZIONI } from "./audit.js";
 
+const chiE = (role) => (role === "admin" ? "Biagio (Admin)" : role === "collaudatore" ? "Luigi (Collaudatore)" : "Ospite");
 const devIcon = (t) => (t === "Smartphone" ? "phone" : t === "Tablet" ? "tablet" : "monitor");
 const durata = (a, b) => { const s = Math.max(0, Math.round(((toDate(b) || new Date()) - (toDate(a) || new Date())) / 1000)); return s < 60 ? s + "s" : s < 3600 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h"; };
 const count = (rows, f) => { const m = {}; rows.forEach((r) => { const k = f(r) || "n.d."; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([l, v]) => ({ l, v })); };
@@ -16,7 +17,7 @@ export function Console() {
   const [ev, setEv] = useState("");
   const [q, setQ] = useState("");
   const load = () => Promise.all([recentRows("accessi", 1000), recentRows("sessioni", 300, "inizio"), recentRows("audit", 800)])
-    .then(([a, s, au]) => { setAcc(a); setSes(s); setAud(au.filter((x) => x.user_role === "ospite")); })
+    .then(([a, s, au]) => { setAcc(a); setSes(s); setAud(au.filter((x) => x.user_role === "ospite" || x.user_role === "collaudatore")); })
     .catch((e) => { console.error(e); setAcc([]); });
   useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, []);
   if (!acc) return html`<${Spinner} />`;
@@ -44,23 +45,23 @@ export function Console() {
     </${PageHeader}>
     <div class="kpis">
       ${kpi("Online ora", online.length, online.map((s) => s.role).join(", ") || "nessuno", "activity", "k-green")}
-      ${kpi("Login oggi", oggi.length, `${oggi.filter((a) => a.role === "ospite").length} ospite · ${oggi.filter((a) => a.role === "admin").length} admin`, "key", "k-blue")}
+      ${kpi("Login oggi", oggi.length, `${oggi.filter((a) => a.role === "ospite").length} ospite · ${oggi.filter((a) => a.role === "admin").length} admin · ${oggi.filter((a) => a.role === "collaudatore").length} collaudatore`, "key", "k-blue")}
       ${kpi("Login falliti (7 gg)", falliti.length, falliti.length ? "ultimo " + ago(falliti[0].ts) : "nessun tentativo", "lock", falliti.length ? "k-red" : "k-zinc")}
       ${kpi("IP distinti (30 gg)", ip30.size, `${logins.length} login totali registrati`, "globe", "k-amber")}
     </div>
     ${online.length > 0 && html`<${Card} title="Sessioni attive adesso">
       <div class="mini-list">${online.map((s) => html`<div class="mini"><span class="arch-ic live"><${Icon} n=${devIcon(s.dispositivo)} /></span>
-        <div class="grow"><b>${s.role === "admin" ? "Biagio (Admin)" : "Ospite"} ${s.id === session.sid ? html`<span class="tag">tu</span>` : ""}</b>
+        <div class="grow"><b>${chiE(s.role)} ${s.id === session.sid ? html`<span class="tag">tu</span>` : ""}</b>
           <small>${s.ip} · ${s.citta || "?"} · ${s.os} · ${s.browser} · pagina ${s.pagina}</small></div>
         <span class="small muted">da ${durata(s.inizio, new Date())} · ${s.pagine || 1} pagine</span></div>`)}</div></${Card}>`}
 
-    <div class="tabs">${[["accessi", "Registro accessi"], ["sessioni", "Sessioni"], ["ospite", "Attività ospite"], ["stat", "Statistiche"]].map(([k, l]) =>
+    <div class="tabs">${[["accessi", "Registro accessi"], ["sessioni", "Sessioni"], ["ospite", "Attività ospite e collaudatore"], ["stat", "Statistiche"]].map(([k, l]) =>
       html`<button class=${"tab" + (tab === k ? " on" : "")} onClick=${() => setTab(k)}>${l}</button>`)}</div>
 
     ${tab === "accessi" && html`<${Card}>
       <div class="filters">
         <div class="search"><${Icon} n="search" /><input class="inp" placeholder="Cerca IP, città, provider, dispositivo…" value=${q} onInput=${(e) => setQ(e.target.value)} /></div>
-        <select class="inp" value=${chi} onChange=${(e) => setChi(e.target.value)}><option value="">Tutti i profili</option><option value="admin">Admin</option><option value="ospite">Ospite</option></select>
+        <select class="inp" value=${chi} onChange=${(e) => setChi(e.target.value)}><option value="">Tutti i profili</option><option value="admin">Admin</option><option value="ospite">Ospite</option><option value="collaudatore">Collaudatore</option></select>
         <select class="inp" value=${ev} onChange=${(e) => setEv(e.target.value)}><option value="">Tutti gli eventi</option><option value="login">Login</option><option value="login_fallito">Login fallito</option><option value="logout">Logout</option><option value="timeout">Timeout</option><option value="ripresa_sessione">Ripresa sessione</option></select>
       </div>
       ${rows.length === 0 ? html`<${Empty} text="Nessun accesso registrato." />` : html`<div class="tbl-wrap"><table class="tbl">
@@ -86,7 +87,7 @@ export function Console() {
           <td>${live ? html`<span class="badge b-green">online</span>` : s.fine ? html`<span class="badge b-zinc">chiusa</span>` : html`<span class="badge b-amber">inattiva</span>`}</td></tr>`; })}</tbody></table></div>`}
     </${Card}>`}
 
-    ${tab === "ospite" && html`<${Card} title="Cosa ha guardato e fatto l'ospite">
+    ${tab === "ospite" && html`<${Card} title="Cosa hanno guardato e fatto ospite e collaudatore">
       ${aud.length === 0 ? html`<${Empty} text="Nessuna attività dell'ospite." />` : html`<div class="mini-list">${aud.slice(0, 300).map((r) => { const [l, c] = AZIONI[r.action] || [r.action, "zinc"];
         const h = r.entity === "controlli" ? "#/controllo/" + r.entity_id : r.entity === "nc" ? "#/nc/" + r.entity_id : r.entity === "rientri" && r.entity_id ? "#/rientro/" + r.entity_id : null;
         return html`<div class="mini"><span class=${"badge b-" + c}>${l}</span><div class="grow">${h ? html`<a href=${h}>${r.label || r.entity_id}</a>` : r.label || "—"}${r.details && html`<small class="muted block">“${r.details}”</small>`}</div>
@@ -98,7 +99,7 @@ export function Console() {
       <${Card} title="Login per sistema operativo"><${Bars} data=${count(logins, (a) => a.os)} color="var(--blue)" /></${Card}>
       <${Card} title="Login per browser"><${Bars} data=${count(logins, (a) => (a.browser || "").replace(/ \d+.*/, ""))} color="var(--violet)" /></${Card}>
       <${Card} title="IP più frequenti"><${Bars} data=${count(logins, (a) => `${a.ip} ${a.citta ? "(" + a.citta + ")" : ""}`).slice(0, 10)} color="var(--amber)" /></${Card}>
-      <${Card} title="Accessi per profilo"><${Bars} data=${count(logins, (a) => (a.role === "admin" ? "Admin" : "Ospite"))} color="var(--green)" /></${Card}>
+      <${Card} title="Accessi per profilo"><${Bars} data=${count(logins, (a) => (a.role === "admin" ? "Admin" : a.role === "collaudatore" ? "Collaudatore" : "Ospite"))} color="var(--green)" /></${Card}>
       <${Card} title="Provider / rete"><${Bars} data=${count(logins, (a) => a.provider).slice(0, 8)} color="var(--muted-fg)" /></${Card}>
     </div>`}
   </div>`;

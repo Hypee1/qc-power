@@ -20,7 +20,28 @@ export const firebaseConfig = {
 export const ACCOUNTS = {
   admin: { email: "admin@macepower.qc", label: "Biagio", sub: "Amministratore", role: "admin" },
   guest: { email: "ospite@macepower.qc", label: "Ospite", sub: "Sola consultazione", role: "ospite" },
+  collab: { email: "collaudatore@macepower.qc", label: "Luigi", sub: "Collaudatore", role: "collaudatore" },
 };
+
+// ---------- Area collaudatore (Luigi) ----------
+// Luigi vede SOLO i rientri trasformatori, dal numero indicato in poi (Power e Service, ognuna con la sua numerazione).
+// Può compilare la Parte 2 (collaudo) e PROPORRE modifiche alla Parte 1: le approva l'admin.
+export const COLLAUDO = { daNumero: "12/26" };
+// Campi della Parte 1 che Luigi può proporre di modificare (con l'etichetta da mostrare nel confronto prima/dopo)
+export const CAMPI_P1 = [
+  ["numero", "Numero rientro"], ["garanzia", "In garanzia"], ["numero_ddt", "Numero DDT"], ["data", "Data rientro"],
+  ["mittente", "Mittente"], ["referente", "Referente"], ["recapiti", "Recapiti"], ["causale", "Causa del rientro"],
+  ["isolamento", "Olio / resina"], ["fasi", "Numero di fasi"], ["costruttore", "Costruttore"], ["matricola", "Matricola"],
+  ["potenza", "Potenza (kVA)"], ["anno", "Anno"], ["rapporto", "Rapporto di trasformazione"], ["gruppo", "Gruppo"],
+  ["peso_totale", "Peso totale (kg)"], ["peso_olio", "Peso olio (kg)"], ["accessori", "Accessori"], ["accessori_altro", "Accessorio «altro»"],
+  ["accettato_da", "Accettato da"], ["data_accettazione", "Data accettazione"],
+];
+// Campi della Parte 2 (collaudo) che Luigi salva direttamente
+export const LABEL_P2 = { prove: "Prove elettriche", prove_altro: "Prova «altro»", osservazioni_prove: "Osservazioni prove", targa_verifica: "Verifica dati di targa",
+  targa_note: "Note dati di targa", riscontro_apertura: "Riscontro all'apertura", lavori: "Lavori da preventivare", attivita_prevedere: "Attività da prevedere",
+  verificato_da: "Verificato da", data_verifica: "Data verifica", firma_verifica: "Firma verifica" };
+export const CAMPI_P2 = ["prove", "prove_altro", "osservazioni_prove", "targa_verifica", "targa_note", "riscontro_apertura", "lavori",
+  "attivita_prevedere", "verificato_da", "data_verifica", "firma_verifica"];
 
 export const APP = {
   nome: "MACE POWER",
