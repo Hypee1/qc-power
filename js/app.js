@@ -328,6 +328,8 @@ function App() {
     session.user = { uid: u.uid, email: u.email, role, label: role === "admin" ? ACCOUNTS.admin.label : role === "collaudatore" ? ACCOUNTS.collab.label : ACCOUNTS.guest.label };
     const fresh = sessionStorage.getItem("qc-fresh-login");
     session.sid = sessionStorage.getItem("qc-sid");
+    // il collaudatore, appena entra, parte sempre dal suo registro (non da una scheda rimasta aperta nell'indirizzo)
+    if (fresh && role === "collaudatore" && location.hash !== "#/") location.hash = "#/";
     if (fresh || !session.sid) {
       sessionStorage.removeItem("qc-fresh-login");
       startSession(session.user);
